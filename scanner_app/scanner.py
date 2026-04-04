@@ -68,6 +68,29 @@ def row_matches_filters(latest: pd.Series, config: ScanConfig) -> bool:
     return bool(matches)
 
 
+def get_last_ema_cross_info(enriched: pd.DataFrame) -> tuple[str, int | None]:
+    valid = enriched[["Close", "EMA"]].dropna().copy()
+    if len(valid) < 2:
+        return "", None
+
+    relation = valid["Close"] >= valid["EMA"]
+    crossed = relation.ne(relation.shift(1)).fillna(False)
+    cross_positions = valid.index[crossed]
+    if len(cross_positions) == 0:
+        return "", None
+
+    last_cross_index = cross_positions[-1]
+    last_cross_position = valid.index.get_loc(last_cross_index)
+    days_since_cross = len(valid) - last_cross_position - 1
+
+    cross_label = (
+        last_cross_index.strftime("%Y-%m-%d")
+        if hasattr(last_cross_index, "strftime")
+        else str(last_cross_index)
+    )
+    return cross_label, int(days_since_cross)
+
+
 def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
     required_candles = get_required_candles(config)
     frame = get_price_history(symbol, config)
@@ -86,6 +109,7 @@ def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
     if not row_matches_filters(latest, config):
         return None
 
+    last_cross_date, days_since_cross = get_last_ema_cross_info(enriched)
     previous_close = enriched["Close"].iloc[-2] if len(enriched) > 1 else latest["Close"]
     change_pct = ((latest["Close"] - previous_close) / previous_close) * 100 if previous_close else 0.0
     return {
@@ -94,6 +118,9 @@ def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
         "Change %": round(float(change_pct), 2),
         "EMA": round(float(latest["EMA"]), 2),
         "RSI": round(float(latest["RSI"]), 2),
+        "Last Cross Date": last_cross_date,
+        "Days Since Cross": days_since_cross,
+        "Fresh Cross": "Yes" if days_since_cross == 1 else "",
         "Updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 

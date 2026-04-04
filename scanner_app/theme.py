@@ -132,6 +132,17 @@ def inject_app_theme() -> None:
             background: #7eaed9;
             color: white;
             border-color: #7eaed9;
+            font-weight: 800 !important;
+            font-size: 1.25rem !important;
+            letter-spacing: 0.035em !important;
+        }
+
+        div[data-testid="stButton"] > button[kind="primary"] p,
+        div[data-testid="stButton"] > button[kind="primary"] span {
+            font-weight: 800 !important;
+            font-size: 1.25rem !important;
+            letter-spacing: 0.035em !important;
+            color: #ffffff !important;
         }
 
         .sort-download-align {
