@@ -4,8 +4,13 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
+.python-version
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Virtual environments
 .venv/
@@ -13,16 +18,27 @@ venv/
 env/
 ENV/
 
-# Streamlit
+# Secrets and local config
 .streamlit/secrets.toml
+.env
+.env.*
+*.local
+*.secret
+*.secrets
+
+# SSH keys and certs
+*.pem
+*.key
+*.ppk
 
 # Local app cache and generated data
 .cache/
 *.parquet
-*.csv
+*.log
 
 # OS/editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.ssh/
