@@ -5,12 +5,17 @@ import time
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
+import re
 from typing import Any
 
 import pandas as pd
 import requests
 import streamlit as st
 import yfinance as yf
+try:
+    import pdfplumber
+except Exception:  # pragma: no cover
+    pdfplumber = None
 
 from .config import (
     BATCH_SIZE,
@@ -25,6 +30,13 @@ from .config import (
 from .models import ScanConfig
 
 
+TIMEFRAME_INTERVALS = {
+    "Daily": "1d",
+    "Weekly": "1wk",
+    "Monthly": "1mo",
+}
+
+
 def normalize_symbol(symbol: Any, exchange_suffix: str = ".NS") -> str | None:
     if pd.isna(symbol):
         return None
@@ -35,6 +47,64 @@ def normalize_symbol(symbol: Any, exchange_suffix: str = ".NS") -> str | None:
     if "." not in cleaned:
         cleaned = f"{cleaned}{exchange_suffix}"
     return cleaned
+
+
+def extract_symbols_from_text(text: str) -> list[str]:
+    candidates = re.findall(r"\b[A-Z0-9%&.-]{2,20}\b", text.upper())
+    symbols: set[str] = set()
+    skip_tokens = {
+        "SYMBOL", "NAME", "NSE", "BSE", "ISIN", "DATE", "DAYS", "SINCE", "CROSS",
+        "OPEN", "HIGH", "LOW", "CLOSE", "VOLUME", "RSI", "EMA", "FRESH", "UPWARD", "DOWNWARD",
+    }
+    for token in candidates:
+        if token in skip_tokens:
+            continue
+        if token.endswith(".NS") or token.endswith(".BO"):
+            symbols.add(token)
+        elif re.fullmatch(r"[A-Z0-9%&-]{2,15}", token):
+            symbols.add(f"{token}.NS")
+    return sorted(symbols)
+
+
+def extract_symbols_from_dataframe(frame: pd.DataFrame) -> list[str]:
+    if frame.empty:
+        return []
+
+    candidates: set[str] = set()
+    preferred_columns = [column for column in frame.columns if str(column).strip().lower() in {"symbol", "ticker", "stock", "stocks"}]
+    columns_to_scan = preferred_columns or list(frame.columns)
+
+    for column in columns_to_scan:
+        for value in frame[column].dropna().astype(str):
+            for symbol in extract_symbols_from_text(value):
+                candidates.add(symbol)
+    return sorted(candidates)
+
+
+def parse_uploaded_symbol_files(uploaded_files: list[Any]) -> list[str]:
+    symbols: set[str] = set()
+    for uploaded_file in uploaded_files:
+        name = uploaded_file.name.lower()
+        try:
+            if name.endswith(".csv"):
+                frame = pd.read_csv(uploaded_file)
+                symbols.update(extract_symbols_from_dataframe(frame))
+            elif name.endswith(".xlsx") or name.endswith(".xls"):
+                frame = pd.read_excel(uploaded_file)
+                symbols.update(extract_symbols_from_dataframe(frame))
+            elif name.endswith(".pdf") and pdfplumber is not None:
+                uploaded_file.seek(0)
+                with pdfplumber.open(uploaded_file) as pdf:
+                    text = "\n".join((page.extract_text() or "") for page in pdf.pages)
+                symbols.update(extract_symbols_from_text(text))
+        except Exception:
+            continue
+        finally:
+            try:
+                uploaded_file.seek(0)
+            except Exception:
+                pass
+    return sorted(symbols)
 
 
 def read_cached_json(path: Path, max_age_hours: int) -> Any | None:
@@ -54,14 +124,36 @@ def write_cached_json(path: Path, payload: Any) -> None:
 
 
 def get_required_candles(config: ScanConfig) -> int:
-    ema_requirement = max(config.ema_length * 3, config.ema_length + 100)
-    indicator_requirement = max(ema_requirement, config.rsi_length + 50)
-    return max(indicator_requirement, 300)
+    timeframe_minimums = {
+        "Daily": 300,
+        "Weekly": 80,
+        "Monthly": 48,
+    }
+    ema_buffer = {
+        "Daily": max(config.ema_length * 3, config.ema_length + 100),
+        "Weekly": max(config.ema_length + 24, 120),
+        "Monthly": max(config.ema_length + 8, 36),
+    }
+    rsi_buffer = {
+        "Daily": config.rsi_length + 50,
+        "Weekly": config.rsi_length + 12,
+        "Monthly": config.rsi_length + 8,
+    }
+    timeframe = config.timeframe if config.timeframe in timeframe_minimums else "Daily"
+    indicator_requirement = max(ema_buffer[timeframe], rsi_buffer[timeframe])
+    return max(indicator_requirement, timeframe_minimums[timeframe])
 
 
 def get_effective_history_period(config: ScanConfig) -> str:
+    if config.timeframe == "Monthly":
+        return "max"
+    if config.timeframe == "Weekly" and get_required_candles(config) > PERIOD_TRADING_DAYS.get("5y", 1300) // 5:
+        return "max"
+    if config.history_period == "5y":
+        return "5y"
+
     requested_days = get_required_candles(config)
-    selected_period_days = PERIOD_TRADING_DAYS.get(config.history_period, 260)
+    selected_period_days = PERIOD_TRADING_DAYS.get(config.history_period, 1300)
     if selected_period_days >= requested_days:
         return config.history_period
     for period, trading_days in PERIOD_TRADING_DAYS.items():
@@ -70,9 +162,10 @@ def get_effective_history_period(config: ScanConfig) -> str:
     return "5y"
 
 
-def get_price_cache_file(symbol: str, period: str, required_candles: int) -> Path:
+def get_price_cache_file(symbol: str, period: str, timeframe: str, required_candles: int) -> Path:
     safe_symbol = symbol.replace(".", "_")
-    return PRICE_CACHE_DIR / f"{safe_symbol}_{period}_{required_candles}.parquet"
+    safe_timeframe = timeframe.lower()
+    return PRICE_CACHE_DIR / f"{safe_symbol}_{period}_{safe_timeframe}_{required_candles}.parquet"
 
 
 def is_price_cache_fresh(cache_file: Path, ttl_minutes: int = PRICE_CACHE_TTL_MINUTES) -> bool:
@@ -82,8 +175,8 @@ def is_price_cache_fresh(cache_file: Path, ttl_minutes: int = PRICE_CACHE_TTL_MI
     return age_seconds <= ttl_minutes * 60
 
 
-def load_cached_price_history(symbol: str, period: str, required_candles: int) -> pd.DataFrame:
-    cache_file = get_price_cache_file(symbol, period, required_candles)
+def load_cached_price_history(symbol: str, period: str, timeframe: str, required_candles: int) -> pd.DataFrame:
+    cache_file = get_price_cache_file(symbol, period, timeframe, required_candles)
     if not cache_file.exists():
         return pd.DataFrame()
     try:
@@ -92,10 +185,10 @@ def load_cached_price_history(symbol: str, period: str, required_candles: int) -
         return pd.DataFrame()
 
 
-def save_cached_price_history(symbol: str, period: str, required_candles: int, frame: pd.DataFrame) -> None:
+def save_cached_price_history(symbol: str, period: str, timeframe: str, required_candles: int, frame: pd.DataFrame) -> None:
     if frame.empty:
         return
-    cache_file = get_price_cache_file(symbol, period, required_candles)
+    cache_file = get_price_cache_file(symbol, period, timeframe, required_candles)
     frame.to_parquet(cache_file, index=True)
 
 
@@ -177,17 +270,22 @@ def normalize_downloaded_frame(frame: pd.DataFrame, required_candles: int) -> pd
     if isinstance(normalized.columns, pd.MultiIndex):
         normalized.columns = normalized.columns.get_level_values(0)
     normalized = normalized.dropna(how="all")
+    if "Close" in normalized.columns:
+        normalized = normalized.dropna(subset=["Close"])
+    normalized = normalized.sort_index()
     return normalized.tail(max(required_candles, 120))
 
 
-def download_price_batch(symbols: list[str], period: str, required_candles: int) -> dict[str, pd.DataFrame]:
+def download_price_batch(symbols: list[str], period: str, timeframe: str, required_candles: int) -> dict[str, pd.DataFrame]:
     if not symbols:
         return {}
+
+    interval = TIMEFRAME_INTERVALS.get(timeframe, "1d")
 
     downloaded = yf.download(
         tickers=symbols,
         period=period,
-        interval="1d",
+        interval=interval,
         auto_adjust=False,
         progress=False,
         threads=True,
@@ -225,7 +323,7 @@ def prefetch_price_history(
     stale_or_missing: list[str] = []
 
     for symbol in symbols:
-        cache_file = get_price_cache_file(symbol, effective_period, required_candles)
+        cache_file = get_price_cache_file(symbol, effective_period, config.timeframe, required_candles)
         if force_refresh or not is_price_cache_fresh(cache_file):
             stale_or_missing.append(symbol)
 
@@ -245,9 +343,9 @@ def prefetch_price_history(
 
     for start in range(0, len(stale_or_missing), BATCH_SIZE):
         batch = stale_or_missing[start:start + BATCH_SIZE]
-        batch_frames = download_price_batch(batch, effective_period, required_candles)
+        batch_frames = download_price_batch(batch, effective_period, config.timeframe, required_candles)
         for symbol, frame in batch_frames.items():
-            save_cached_price_history(symbol, effective_period, required_candles, frame)
+            save_cached_price_history(symbol, effective_period, config.timeframe, required_candles, frame)
         downloaded_count += len(batch_frames)
 
         if progress is not None:
@@ -280,19 +378,23 @@ def prefetch_price_history(
 def get_price_history(symbol: str, config: ScanConfig) -> pd.DataFrame:
     effective_period = get_effective_history_period(config)
     required_candles = get_required_candles(config)
-    frame = load_cached_price_history(symbol, effective_period, required_candles)
+    frame = load_cached_price_history(symbol, effective_period, config.timeframe, required_candles)
     if not frame.empty:
         return frame
 
-    batch_frames = download_price_batch([symbol], effective_period, required_candles)
+    batch_frames = download_price_batch([symbol], effective_period, config.timeframe, required_candles)
     frame = batch_frames.get(symbol, pd.DataFrame())
     if not frame.empty:
-        save_cached_price_history(symbol, effective_period, required_candles, frame)
+        save_cached_price_history(symbol, effective_period, config.timeframe, required_candles, frame)
     return frame
 
 
-def expand_universes(selected_universes: list[str]) -> list[str]:
+def expand_universes(selected_universes: list[str], custom_symbols: list[str] | None = None) -> list[str]:
     symbols: set[str] = set()
     for universe_name in selected_universes:
         symbols.update(get_universe_symbols(universe_name))
+    for symbol in custom_symbols or []:
+        normalized = normalize_symbol(symbol, ".NS")
+        if normalized:
+            symbols.add(normalized)
     return sorted(symbols)

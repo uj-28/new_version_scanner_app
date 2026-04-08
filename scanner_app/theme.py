@@ -31,18 +31,11 @@ def inject_app_theme() -> None:
         }
 
         .stApp::after {
-            content: "✦     ✧      🚀      ✦           🪐       ✧      🚀      ✦";
+            content: "";
             position: fixed;
-            left: 0;
-            right: 0;
-            top: 90px;
-            font-size: 30px;
-            letter-spacing: 34px;
-            text-align: center;
-            opacity: 0.18;
+            inset: 0;
             pointer-events: none;
             z-index: 0;
-            white-space: nowrap;
         }
 
         .stApp {
@@ -105,6 +98,30 @@ def inject_app_theme() -> None:
             border: 1px solid #afc6de;
             color: #17324d;
             border-radius: 10px;
+        }
+
+        .qualified-counter {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 0.5rem 0.9rem;
+            margin: 0.35rem 0 0.7rem 0;
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid #a9c4de;
+            border-radius: 12px;
+            color: #20344f;
+            font-family: Arial, sans-serif;
+        }
+
+        .qualified-counter-label {
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+
+        .qualified-counter-value {
+            font-size: 1.15rem;
+            font-weight: 700;
+            color: #1c4f80;
         }
 
         div[data-testid="stTextInput"] input,

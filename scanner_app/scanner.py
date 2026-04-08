@@ -62,33 +62,55 @@ def apply_indicators(frame: pd.DataFrame, config: ScanConfig) -> pd.DataFrame:
 def row_matches_filters(latest: pd.Series, config: ScanConfig) -> bool:
     matches = True
     if "EMA" in config.selected_indicators:
-        matches &= latest["Close"] > latest["EMA"] if config.ema_condition == "Close > EMA" else latest["Close"] < latest["EMA"]
+        if config.ema_condition == "Close > EMA":
+            matches &= latest["Close"] > latest["EMA"]
+        elif config.ema_condition == "Close < EMA":
+            matches &= latest["Close"] < latest["EMA"]
     if "RSI" in config.selected_indicators:
-        matches &= latest["RSI"] > config.rsi_value if config.rsi_condition == "RSI >" else latest["RSI"] < config.rsi_value
+        if config.rsi_condition == "RSI >":
+            matches &= latest["RSI"] > config.rsi_value
+        elif config.rsi_condition == "RSI <":
+            matches &= latest["RSI"] < config.rsi_value
     return bool(matches)
 
 
-def get_last_ema_cross_info(enriched: pd.DataFrame) -> tuple[str, int | None]:
+def get_last_ema_cross_info(enriched: pd.DataFrame) -> tuple[str, int | None, bool | None]:
     valid = enriched[["Close", "EMA"]].dropna().copy()
     if len(valid) < 2:
-        return "", None
+        return "", None, None
 
     relation = valid["Close"] >= valid["EMA"]
     crossed = relation.ne(relation.shift(1)).fillna(False)
     cross_positions = valid.index[crossed]
     if len(cross_positions) == 0:
-        return "", None
+        return "", None, None
 
     last_cross_index = cross_positions[-1]
     last_cross_position = valid.index.get_loc(last_cross_index)
     days_since_cross = len(valid) - last_cross_position - 1
+    current_relation = bool(relation.iloc[last_cross_position])
 
     cross_label = (
         last_cross_index.strftime("%Y-%m-%d")
         if hasattr(last_cross_index, "strftime")
         else str(last_cross_index)
     )
-    return cross_label, int(days_since_cross)
+    return cross_label, int(days_since_cross), current_relation
+
+
+def apply_scan_window(frame: pd.DataFrame, config: ScanConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+    if frame.empty:
+        return frame, frame
+
+    working = frame.copy()
+    working.index = pd.to_datetime(working.index)
+
+    start_ts = pd.Timestamp(config.start_date)
+    end_ts = pd.Timestamp(config.end_date) + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+
+    upto_end = working[working.index <= end_ts].copy()
+    in_window = upto_end[upto_end.index >= start_ts].copy()
+    return upto_end, in_window
 
 
 def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
@@ -97,20 +119,43 @@ def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
     if frame.empty or len(frame) < required_candles:
         return None
 
-    enriched = apply_indicators(frame, config)
-    latest = enriched.iloc[-1]
+    upto_end_frame, in_window_frame = apply_scan_window(frame, config)
+    if in_window_frame.empty:
+        return None
+
+    enriched = apply_indicators(upto_end_frame, config)
     required_columns = ["Close"]
     if "EMA" in config.selected_indicators:
         required_columns.append("EMA")
     if "RSI" in config.selected_indicators:
         required_columns.append("RSI")
-    if latest[required_columns].isna().any():
+    valid_rows = enriched.dropna(subset=required_columns).copy()
+    if valid_rows.empty:
         return None
+
+    start_ts = pd.Timestamp(config.start_date)
+    end_ts = pd.Timestamp(config.end_date) + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+    window_valid_rows = valid_rows[(valid_rows.index >= start_ts) & (valid_rows.index <= end_ts)].copy()
+    if window_valid_rows.empty:
+        return None
+
+    latest = window_valid_rows.iloc[-1]
     if not row_matches_filters(latest, config):
         return None
 
-    last_cross_date, days_since_cross = get_last_ema_cross_info(enriched)
-    previous_close = enriched["Close"].iloc[-2] if len(enriched) > 1 else latest["Close"]
+    valid_upto_latest = valid_rows[valid_rows.index <= latest.name].copy()
+    last_cross_date, days_since_cross, is_upward_cross = get_last_ema_cross_info(valid_upto_latest)
+    crossing_label = "Fresh Upward Crossing" if is_upward_cross else "Fresh Downward Crossing"
+    prior_day_label = "New Upward Cross" if is_upward_cross else "New Downward Cross"
+    if days_since_cross == 0:
+        fresh_cross_value = crossing_label
+    elif days_since_cross == 1:
+        fresh_cross_value = prior_day_label
+    else:
+        fresh_cross_value = ""
+
+    latest_position = valid_upto_latest.index.get_loc(latest.name)
+    previous_close = valid_upto_latest["Close"].iloc[latest_position - 1] if latest_position > 0 else latest["Close"]
     change_pct = ((latest["Close"] - previous_close) / previous_close) * 100 if previous_close else 0.0
     return {
         "Symbol": symbol,
@@ -120,19 +165,19 @@ def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
         "RSI": round(float(latest["RSI"]), 2),
         "Last Cross Date": last_cross_date,
         "Days Since Cross": days_since_cross,
-        "Fresh Cross": "Yes" if days_since_cross == 1 else "",
+        "Fresh Cross": fresh_cross_value,
         "Updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
 
 
 def scan_universes(config: ScanConfig, use_disk_cache: bool = True) -> tuple[pd.DataFrame, str]:
-    cache_file = SCAN_CACHE_DIR / f"{config.cache_key()}.json"
+    cache_file = SCAN_CACHE_DIR / f"{config.scan_cache_key()}.json"
     if use_disk_cache:
         cached = read_cached_json(cache_file, max_age_hours=6)
         if cached:
             return pd.DataFrame(cached), "Loaded from saved cache"
 
-    symbols = expand_universes(config.selected_universes)
+    symbols = expand_universes(config.selected_universes, config.custom_symbols)
     if not symbols:
         return pd.DataFrame(), "No symbols found for the selected universe"
 
@@ -153,5 +198,5 @@ def scan_universes(config: ScanConfig, use_disk_cache: bool = True) -> tuple[pd.
 
 
 def cache_scan_results(config: ScanConfig, result_frame: pd.DataFrame) -> None:
-    cache_file = SCAN_CACHE_DIR / f"{config.cache_key()}.json"
+    cache_file = SCAN_CACHE_DIR / f"{config.scan_cache_key()}.json"
     write_cached_json(cache_file, result_frame.to_dict(orient="records"))

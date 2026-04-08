@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import html
+from io import BytesIO
 import json
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -11,9 +12,32 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from .config import PREWARM_TTL_HOURS, UNIVERSE_SOURCES
-from .data import expand_universes, get_effective_history_period, get_refresh_status, prefetch_price_history
+from .data import expand_universes, get_effective_history_period, get_refresh_status, parse_uploaded_symbol_files, prefetch_price_history
 from .models import ScanConfig
 from .scanner import cache_scan_results, scan_universes
+
+
+def get_history_period_start(period: str, today: datetime.date) -> datetime.date:
+    days_by_period = {
+        "6mo": 182,
+        "1y": 365,
+        "2y": 365 * 2,
+        "5y": 365 * 5,
+    }
+    return today - timedelta(days=days_by_period.get(period, 365))
+
+
+def get_result_scope_key(config: ScanConfig) -> str:
+    payload = {
+        "selected_universes": config.selected_universes,
+        "custom_symbols": config.custom_symbols,
+        "timeframe": config.timeframe,
+        "date_mode": config.date_mode,
+        "start_date": config.start_date,
+        "end_date": config.end_date,
+        "history_period": config.history_period,
+    }
+    return json.dumps(payload, sort_keys=True)
 
 
 def get_visible_result_columns(config: ScanConfig, result_frame: pd.DataFrame) -> list[str]:
@@ -33,19 +57,41 @@ def get_visible_result_columns(config: ScanConfig, result_frame: pd.DataFrame) -
     return columns
 
 
-def render_result_table(result_frame: pd.DataFrame) -> None:
-    column_widths = {
-        "Symbol": "18%",
-        "Close": "13%",
-        "Change %": "15%",
-        "EMA": "13%",
-        "Last Cross Date": "16%",
-        "Days Since Cross": "14%",
-        "Fresh Cross": "11%",
-        "RSI": "10%",
-        "Updated": "16%",
-    }
+def apply_cross_filter(result_frame: pd.DataFrame, cross_filter: str, cross_direction: str) -> pd.DataFrame:
+    if result_frame.empty:
+        return result_frame
+    working = result_frame.copy()
 
+    if "Days Since Cross" in working.columns:
+        filter_value = str(cross_filter).strip()
+        if filter_value:
+            try:
+                target_days = int(filter_value)
+                working = working[working["Days Since Cross"].fillna(-1).astype(int) == target_days]
+            except ValueError:
+                pass
+
+    direction_value = str(cross_direction).strip()
+    if direction_value and direction_value != "All" and "Fresh Cross" in working.columns:
+        if direction_value == "Upward":
+            working = working[working["Fresh Cross"].astype(str).str.contains("Upward", case=False, na=False)]
+        elif direction_value == "Downward":
+            working = working[working["Fresh Cross"].astype(str).str.contains("Downward", case=False, na=False)]
+
+    return working
+
+
+def build_excel_export(result_frame: pd.DataFrame, notes_text: str) -> bytes:
+    output = BytesIO()
+    notes_frame = pd.DataFrame({"Notes": [notes_text.strip() or ""]})
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        notes_frame.to_excel(writer, sheet_name="Notes", index=False)
+        result_frame.to_excel(writer, sheet_name="Scanner Data", index=False)
+    output.seek(0)
+    return output.getvalue()
+
+
+def render_result_table(result_frame: pd.DataFrame) -> None:
     def format_value(column: str, value: Any) -> str:
         if pd.isna(value):
             return ""
@@ -59,10 +105,9 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
     rows = [{column: format_value(column, row[column]) for column in columns} for _, row in result_frame.iterrows()]
     columns_json = json.dumps(columns)
     rows_json = json.dumps(rows)
-    widths_json = json.dumps({column: column_widths.get(column, "14%") for column in columns})
 
     table_html = f"""
-    <div style="width: 100%;">
+    <div style="width: 100%; padding-bottom: 28px; box-sizing: border-box;">
         <div id="table-count" style="
             margin: 0 0 10px 2px;
             color: #58738f;
@@ -71,22 +116,23 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
             font-weight: 600;
         "></div>
         <div style="width: 100%; overflow-x: auto;">
-            <table id="scanner-table" style="width: 100%; border-collapse: collapse; border-spacing: 0; table-layout: fixed; margin: 0;">
+            <table id="scanner-table" style="width: 100%; min-width: 980px; border-collapse: collapse; border-spacing: 0; table-layout: auto; margin: 0;">
                 <thead id="scanner-head"></thead>
                 <tbody id="scanner-body"></tbody>
             </table>
         </div>
+        <div style="height: 28px;"></div>
     </div>
     <script>
     const columns = {columns_json};
     const allRows = {rows_json};
-    const columnWidths = {widths_json};
     let sortColumn = null;
     let sortDirection = "desc";
 
     const head = document.getElementById("scanner-head");
     const body = document.getElementById("scanner-body");
     const count = document.getElementById("table-count");
+    const compactColumns = new Set(["Close", "EMA", "Days Since Cross", "RSI"]);
 
     function sortIcon(column) {{
         if (sortColumn !== column) return "▾";
@@ -121,9 +167,16 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
                         padding: 8px 10px;
                         text-align: center;
                         vertical-align: middle;
-                        font-size: 18px;
+                        font-size: 16px;
                         font-weight: 600;
                         font-family: Arial, sans-serif;
+                        ${{
+                            column === "Symbol"
+                                ? "white-space: nowrap; min-width: 220px; padding-left: 14px; padding-right: 14px;"
+                                : compactColumns.has(column)
+                                    ? "white-space: nowrap; min-width: 92px;"
+                                    : "word-break: break-word; overflow-wrap: anywhere;"
+                        }}
                     ">${{row[column] ?? ""}}</td>
                 `).join("")}}
             </tr>
@@ -137,17 +190,22 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
             <tr>
                 ${{columns.map((column) => `
                     <th style="
-                        width: ${{columnWidths[column]}};
                         background: #a9c4e2;
                         color: #000;
                         border: 1px solid #000;
                         padding: 6px 8px;
                         text-align: center;
                         vertical-align: middle;
-                        font-size: 15px;
+                        font-size: 18px;
                         font-weight: 700;
                         font-family: Arial, sans-serif;
-                        white-space: nowrap;
+                        ${{
+                            column === "Symbol"
+                                ? "white-space: nowrap; min-width: 220px; padding-left: 14px; padding-right: 14px;"
+                                : compactColumns.has(column)
+                                    ? "white-space: nowrap; min-width: 92px;"
+                                    : "white-space: normal; word-break: break-word; overflow-wrap: anywhere;"
+                        }}
                     ">
                         <button
                             type="button"
@@ -161,10 +219,12 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
                                 justify-content: center;
                                 gap: 6px;
                                 width: 100%;
+                                flex-wrap: wrap;
+                                text-align: center;
                             "
                         >
                             <span>${{column}}</span>
-                            <span style="font-size: 12px; color: #2e567e;">${{sortIcon(column)}}</span>
+                            <span style="font-size: 14px; color: #2e567e;">${{sortIcon(column)}}</span>
                         </button>
                     </th>
                 `).join("")}}
@@ -189,7 +249,7 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
     </script>
     """
     row_count = max(len(result_frame), 1)
-    table_height = min(max(180 + row_count * 48, 260), 960)
+    table_height = min(max(260 + row_count * 56, 360), 1200)
     components.html(table_html, height=table_height, scrolling=True)
 
 
@@ -199,13 +259,20 @@ def warm_nifty_750() -> None:
 
     default_config = ScanConfig(
         selected_universes=["NIFTY 750"],
+        custom_symbols=[],
+        timeframe="Daily",
+        date_mode="History period",
+        start_date=(datetime.now().date() - timedelta(days=365 * 5)).isoformat(),
+        end_date=datetime.now().date().isoformat(),
         selected_indicators=[],
         ema_length=20,
         ema_condition="Close > EMA",
+        cross_filter="None",
+        cross_direction="All",
         rsi_length=14,
         rsi_condition="RSI >",
         rsi_value=55.0,
-        history_period="2y",
+        history_period="5y",
     )
     refresh_status = get_refresh_status()
     if refresh_status.get("status") == "running":
@@ -239,14 +306,42 @@ def render_sidebar() -> ScanConfig:
         metrics_placeholder = st.container()
         st.header("Scanner Settings")
         selected_universes = st.multiselect("Select universes", options=list(UNIVERSE_SOURCES.keys()), default=["NIFTY 750"])
+        timeframe = st.selectbox("Timeframe", options=["Daily", "Weekly", "Monthly"], index=0)
+        today = datetime.now().date()
+        use_custom_date_range = st.checkbox("Use custom date range", value=False)
+        date_mode = "Custom date range" if use_custom_date_range else "History period"
+        history_period = "1y"
+        start_date = get_history_period_start(history_period, today)
+        end_date = today
+        if date_mode == "History period":
+            history_period = st.selectbox("History period", options=["6mo", "1y", "2y", "5y"], index=1)
+            start_date = get_history_period_start(history_period, today)
+        else:
+            history_period = "5y"
+            default_start_date = today - timedelta(days=365 * 5)
+            start_date = st.date_input("From date", value=default_start_date, max_value=today)
+            end_date = st.date_input("To date", value=today, max_value=today)
+            if start_date > end_date:
+                start_date, end_date = end_date, start_date
+        uploaded_files = st.file_uploader(
+            "Upload custom stocks",
+            type=["csv", "xlsx", "xls", "pdf"],
+            accept_multiple_files=True,
+            help="Drag and drop CSV, Excel, or PDF files containing stock symbols.",
+        )
+        custom_symbols = parse_uploaded_symbol_files(uploaded_files or [])
         selected_indicators = st.multiselect("Indicator filters", options=["EMA", "RSI"], default=["EMA", "RSI"])
         with metrics_placeholder:
             metric_col_1, metric_col_2 = st.columns(2)
-            metric_col_1.metric("Stocks In Scope", len(expand_universes(selected_universes or ["NIFTY 750"])))
+            metric_col_1.metric("Stocks In Scope", len(expand_universes(selected_universes, custom_symbols)))
             metric_col_2.metric("Active Filters", len(selected_indicators))
+        if custom_symbols:
+            st.caption(f"Detected custom stocks: `{len(custom_symbols)}`")
 
         ema_length = 20
         ema_condition = "Close > EMA"
+        cross_filter = ""
+        cross_direction = "All"
         rsi_length = 14
         rsi_condition = "RSI >"
         rsi_value = 55.0
@@ -254,23 +349,51 @@ def render_sidebar() -> ScanConfig:
         if "EMA" in selected_indicators:
             st.subheader("EMA")
             ema_length = st.number_input("EMA length", min_value=2, max_value=200, value=20, step=1)
-            ema_condition = st.selectbox("EMA condition", options=["Close > EMA", "Close < EMA"])
+            ema_condition = st.selectbox("EMA condition", options=["None", "Close > EMA", "Close < EMA"])
+            if ema_condition == "None":
+                st.caption("Free scan mode enabled for EMA: all stocks in scope will be returned with EMA values.")
 
         if "RSI" in selected_indicators:
             st.subheader("RSI")
             rsi_length = st.number_input("RSI length", min_value=2, max_value=50, value=14, step=1)
-            rsi_condition = st.selectbox("RSI rule", options=["RSI >", "RSI <"])
+            rsi_condition = st.selectbox("RSI rule", options=["None", "RSI >", "RSI <"])
             rsi_value = st.slider("RSI value", min_value=1.0, max_value=99.0, value=55.0, step=1.0)
+            if rsi_condition == "None":
+                st.caption("Free scan mode enabled for RSI: all stocks in scope will be returned with RSI values.")
+
+        st.subheader("Cross Filter")
+        cross_filter = st.text_input(
+            "Days since cross",
+            value="",
+            placeholder="Leave blank for all, enter 0 for fresh crossing",
+        )
+        cross_direction = st.selectbox(
+            "Cross direction",
+            options=["All", "Upward", "Downward"],
+            index=0,
+        )
+        st.caption("Enter `0` for fresh crossing, or any other number for exact days since cross.")
 
         st.subheader("Data Range")
-        history_period = st.selectbox("History period", options=["6mo", "1y", "2y"], index=1)
+        st.caption(f"Scan window: `{start_date.isoformat()}` to `{end_date.isoformat()}`")
+        if date_mode == "History period":
+            st.caption(f"Quick scan mode using `{history_period}` history.")
+        else:
+            st.caption("Custom date range mode is active.")
         st.caption("Lower indicator lengths are faster. Higher lengths automatically use more candles and may scan a bit slower.")
 
     return ScanConfig(
-        selected_universes=selected_universes or ["NIFTY 750"],
+        selected_universes=selected_universes,
+        custom_symbols=custom_symbols,
+        timeframe=timeframe,
+        date_mode=date_mode,
+        start_date=start_date.isoformat(),
+        end_date=end_date.isoformat(),
         selected_indicators=selected_indicators,
         ema_length=int(ema_length),
         ema_condition=ema_condition,
+        cross_filter=cross_filter,
+        cross_direction=cross_direction,
         rsi_length=int(rsi_length),
         rsi_condition=rsi_condition,
         rsi_value=float(rsi_value),
@@ -282,7 +405,7 @@ def render_main_page() -> None:
     st.markdown(
         """
         <h1 style="text-align: center; margin-top: 0rem; margin-bottom: 0.45rem;">
-            Multi-Universe Stock Scanner
+            Stock Scanner
         </h1>
         """,
         unsafe_allow_html=True,
@@ -290,7 +413,7 @@ def render_main_page() -> None:
 
     warm_nifty_750()
     config = render_sidebar()
-    universe_symbols = expand_universes(config.selected_universes)
+    universe_symbols = expand_universes(config.selected_universes, config.custom_symbols)
     refresh_status = get_refresh_status()
     status_text = refresh_status.get("status", "unknown")
     scope_text = refresh_status.get("scope", "cache")
@@ -298,47 +421,63 @@ def render_main_page() -> None:
     total = refresh_status.get("total", 0)
     updated_at = refresh_status.get("updated_at", "-")
 
-    info_col, info_spacer = st.columns([0.7, 7.3])
+    info_col, notes_col, info_spacer = st.columns([0.7, 0.95, 6.35])
     with info_col:
         with st.popover("Info"):
-            st.markdown("**Scanner Notes**")
-            st.write("Scan NIFTY and SENSEX universes with EMA and RSI filters plus a local OHLC cache for faster rescans.")
-            st.write(f"Effective history used for this scan: `{get_effective_history_period(config)}` daily candles")
-            st.write(f"Cache refresh: `{status_text}` | scope: `{scope_text}` | progress: `{completed}/{total}` | updated: `{updated_at}`")
-            st.write("Use `Run Scan` for a fresh scan, `Use Saved Cache` to instantly load the last stored result, or `Background Refresh` to refill local OHLC data without blocking the app.")
-            st.write("Lower indicator lengths are faster. Higher lengths automatically use more candles and may scan a bit slower.")
+            st.markdown("**Features**")
+            st.write("Scan supported stock universes such as NIFTY 50, 100, 500, 750, BANKNIFTY, SENSEX, MID, SMALL, JUNIOR, and IT.")
+            st.write("Use `History period` for the normal quick scan flow, or enable `Use custom date range` when you want specific dates.")
+            st.write("Add custom stocks by uploading CSV, Excel, or PDF files containing symbols.")
+            st.write("Use EMA and RSI filters with flexible `None` mode when you want to show values without filtering by that indicator.")
+            st.write("Track crossover details using `Last Cross Date`, `Days Since Cross`, and `Fresh Cross` remarks.")
+            st.write("Filter crosses using the `Days since cross` input and the separate `Cross direction` selector for upward or downward results.")
+            st.write("Use local cache, saved scan results, refresh mode, and Excel export with notes for faster repeat workflows.")
+            st.write(f"Current cache status: `{status_text}` | scope: `{scope_text}` | progress: `{completed}/{total}` | updated: `{updated_at}`")
+    with notes_col:
+        with st.popover("Notes"):
+            st.text_area(
+                "Notes for Export",
+                key="download_notes",
+                placeholder="Type notes here...",
+                height=180,
+            )
 
     action_col_1, action_col_download, action_spacer, action_col_2, action_col_3, action_col_4 = st.columns([1, 1.05, 1.2, 0.9, 0.9, 1.1])
     run_scan = action_col_1.button("Run Scan", type="primary", use_container_width=True)
     background_refresh = action_col_2.button("Refresh", use_container_width=True)
     use_saved_cache = action_col_3.button("Use Save Data", use_container_width=True)
     cache_results_top = action_col_4.button("Save Current Data", use_container_width=True)
-    current_config_key = config.cache_key()
+    current_config_key = config.scan_cache_key()
+    current_scope_key = get_result_scope_key(config)
 
     if "scan_result" not in st.session_state:
         st.session_state["scan_result"] = pd.DataFrame()
         st.session_state["scan_status"] = "No scan yet"
         st.session_state["scan_result_key"] = None
+        st.session_state["scan_result_scope_key"] = None
 
-    if st.session_state.get("scan_result_key") != current_config_key:
+    if st.session_state.get("scan_result_scope_key") != current_scope_key:
         st.session_state["scan_result"] = pd.DataFrame()
         st.session_state["scan_status"] = "Settings changed. Run Scan or Use Saved Cache for this selection."
         st.session_state["scan_result_key"] = current_config_key
+        st.session_state["scan_result_scope_key"] = current_scope_key
 
     if run_scan:
         result_frame, status = scan_universes(config, use_disk_cache=False)
         st.session_state["scan_result"] = result_frame
         st.session_state["scan_status"] = status
         st.session_state["scan_result_key"] = current_config_key
+        st.session_state["scan_result_scope_key"] = current_scope_key
 
     if use_saved_cache:
         result_frame, status = scan_universes(config, use_disk_cache=True)
         st.session_state["scan_result"] = result_frame
         st.session_state["scan_status"] = status
         st.session_state["scan_result_key"] = current_config_key
+        st.session_state["scan_result_scope_key"] = current_scope_key
 
     if background_refresh:
-        symbols = expand_universes(config.selected_universes)
+        symbols = expand_universes(config.selected_universes, config.custom_symbols)
         thread = threading.Thread(
             target=prefetch_price_history,
             args=(symbols, config),
@@ -350,12 +489,14 @@ def render_main_page() -> None:
 
     result_frame = st.session_state["scan_result"]
     if not result_frame.empty:
-        csv_data = result_frame.to_csv(index=False).encode("utf-8")
+        result_frame = apply_cross_filter(result_frame, config.cross_filter, config.cross_direction)
+        export_frame = result_frame.copy()
+        export_data = build_excel_export(export_frame, str(st.session_state.get("download_notes", "")))
         action_col_download.download_button(
-            "Download CSV",
-            data=csv_data,
-            file_name=f"scanner_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-            mime="text/csv",
+            "Download Excel",
+            data=export_data,
+            file_name=f"scanner_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
     st.info(st.session_state["scan_status"])
@@ -369,6 +510,15 @@ def render_main_page() -> None:
     if not result_frame.empty:
         visible_columns = get_visible_result_columns(config, result_frame)
         display_frame = result_frame[visible_columns]
+        st.markdown(
+            f"""
+            <div class="qualified-counter">
+                <span class="qualified-counter-label">Qualified Stocks</span>
+                <span class="qualified-counter-value">{len(display_frame)}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
         render_result_table(display_frame)
     else:
         st.warning("No stocks matched the current filter set yet. Try a broader universe or fewer filters.")
