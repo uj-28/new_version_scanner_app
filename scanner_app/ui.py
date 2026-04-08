@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -15,6 +16,22 @@ from .config import PREWARM_TTL_HOURS, UNIVERSE_SOURCES
 from .data import expand_universes, get_effective_history_period, get_refresh_status, parse_uploaded_symbol_files, prefetch_price_history
 from .models import ScanConfig
 from .scanner import cache_scan_results, scan_universes
+
+LOGO_PATH = Path(__file__).resolve().parent / "assets" / "stock-scanner-logo.svg"
+
+
+def render_brand_block() -> None:
+    if LOGO_PATH.exists():
+        st.image(str(LOGO_PATH), width=120)
+    st.markdown(
+        """
+        <div style="margin-top: -0.25rem; margin-bottom: 0.6rem;">
+            <div style="font-size: 1.2rem; font-weight: 800; color: #20344f; line-height: 1.1;">Stock Scanner</div>
+            <div style="font-size: 0.82rem; color: #506a84; margin-top: 0.15rem;">Scan trends faster with your branded dashboard.</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def get_history_period_start(period: str, today: datetime.date) -> datetime.date:
@@ -404,9 +421,9 @@ def render_sidebar() -> ScanConfig:
 def render_main_page() -> None:
     st.markdown(
         """
-        <h1 style="text-align: center; margin-top: 0rem; margin-bottom: 0.45rem;">
-            Stock Scanner
-        </h1>
+        <div style="padding-top: 0; margin-top: -0.7rem; margin-bottom: 0.28rem; text-align: center;">
+            <h1 style="margin: 0; color: #20344f;">Stock Scanner</h1>
+        </div>
         """,
         unsafe_allow_html=True,
     )
@@ -420,27 +437,6 @@ def render_main_page() -> None:
     completed = refresh_status.get("completed", 0)
     total = refresh_status.get("total", 0)
     updated_at = refresh_status.get("updated_at", "-")
-
-    info_col, notes_col, info_spacer = st.columns([0.7, 0.95, 6.35])
-    with info_col:
-        with st.popover("Info"):
-            st.markdown("**Features**")
-            st.write("Scan supported stock universes such as NIFTY 50, 100, 500, 750, BANKNIFTY, SENSEX, MID, SMALL, JUNIOR, and IT.")
-            st.write("Use `History period` for the normal quick scan flow, or enable `Use custom date range` when you want specific dates.")
-            st.write("Add custom stocks by uploading CSV, Excel, or PDF files containing symbols.")
-            st.write("Use EMA and RSI filters with flexible `None` mode when you want to show values without filtering by that indicator.")
-            st.write("Track crossover details using `Last Cross Date`, `Days Since Cross`, and `Fresh Cross` remarks.")
-            st.write("Filter crosses using the `Days since cross` input and the separate `Cross direction` selector for upward or downward results.")
-            st.write("Use local cache, saved scan results, refresh mode, and Excel export with notes for faster repeat workflows.")
-            st.write(f"Current cache status: `{status_text}` | scope: `{scope_text}` | progress: `{completed}/{total}` | updated: `{updated_at}`")
-    with notes_col:
-        with st.popover("Notes"):
-            st.text_area(
-                "Notes for Export",
-                key="download_notes",
-                placeholder="Type notes here...",
-                height=180,
-            )
 
     action_col_1, action_col_download, action_spacer, action_col_2, action_col_3, action_col_4 = st.columns([1, 1.05, 1.2, 0.9, 0.9, 1.1])
     run_scan = action_col_1.button("Run Scan", type="primary", use_container_width=True)
@@ -486,6 +482,27 @@ def render_main_page() -> None:
         )
         thread.start()
         st.session_state["scan_status"] = "Background refresh started. You can keep using the app while local data updates."
+
+    info_col, notes_col, info_spacer = st.columns([0.7, 0.95, 6.35])
+    with info_col:
+        with st.popover("Info"):
+            st.markdown("**Features**")
+            st.write("Scan supported stock universes such as NIFTY 50, 100, 500, 750, BANKNIFTY, SENSEX, MID, SMALL, JUNIOR, and IT.")
+            st.write("Use `History period` for the normal quick scan flow, or enable `Use custom date range` when you want specific dates.")
+            st.write("Add custom stocks by uploading CSV, Excel, or PDF files containing symbols.")
+            st.write("Use EMA and RSI filters with flexible `None` mode when you want to show values without filtering by that indicator.")
+            st.write("Track crossover details using `Last Cross Date`, `Days Since Cross`, and `Fresh Cross` remarks.")
+            st.write("Filter crosses using the `Days since cross` input and the separate `Cross direction` selector for upward or downward results.")
+            st.write("Use local cache, saved scan results, refresh mode, and Excel export with notes for faster repeat workflows.")
+            st.write(f"Current cache status: `{status_text}` | scope: `{scope_text}` | progress: `{completed}/{total}` | updated: `{updated_at}`")
+    with notes_col:
+        with st.popover("Notes"):
+            st.text_area(
+                "Notes for Export",
+                key="download_notes",
+                placeholder="Type notes here...",
+                height=180,
+            )
 
     result_frame = st.session_state["scan_result"]
     if not result_frame.empty:

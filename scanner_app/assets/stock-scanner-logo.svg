@@ -1,0 +1,47 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="metal" x1="90" y1="90" x2="330" y2="330" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4F8FC"/>
+      <stop offset="0.35" stop-color="#A7B7C6"/>
+      <stop offset="0.65" stop-color="#6C7C8C"/>
+      <stop offset="1" stop-color="#E7EEF5"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="130" y1="120" x2="300" y2="300" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="0.5" stop-color="#E9F8FB" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#D4F0F2" stop-opacity="0.7"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="150" y1="288" x2="286" y2="184" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#DDE9F3"/>
+      <stop offset="1" stop-color="#9FC5DB"/>
+    </linearGradient>
+    <linearGradient id="trend" x1="142" y1="276" x2="378" y2="130" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3D8D54"/>
+      <stop offset="0.55" stop-color="#56B06B"/>
+      <stop offset="1" stop-color="#DDB449"/>
+    </linearGradient>
+    <filter id="softShadow" x="40" y="52" width="432" height="408" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#7891A8" flood-opacity="0.24"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#softShadow)">
+    <circle cx="214" cy="214" r="150" fill="url(#metal)"/>
+    <circle cx="214" cy="214" r="124" fill="url(#glass)" stroke="#D6E4EE" stroke-width="6"/>
+    <circle cx="214" cy="214" r="136" stroke="#53687C" stroke-opacity="0.7" stroke-width="7"/>
+
+    <rect x="142" y="264" width="30" height="66" rx="7" fill="url(#bars)" stroke="#97ACC0" stroke-width="3"/>
+    <rect x="188" y="222" width="30" height="108" rx="7" fill="url(#bars)" stroke="#97ACC0" stroke-width="3"/>
+    <rect x="234" y="248" width="30" height="82" rx="7" fill="url(#bars)" stroke="#97ACC0" stroke-width="3"/>
+    <rect x="280" y="184" width="30" height="146" rx="7" fill="url(#bars)" stroke="#97ACC0" stroke-width="3"/>
+
+    <path d="M130 276L196 208L246 250L368 126" stroke="#215B35" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" opacity="0.18"/>
+    <path d="M130 276L196 208L246 250L368 126" stroke="url(#trend)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M348 126H396V174" stroke="#C9A03D" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M348 126L396 126L396 174" stroke="#F0D16C" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <circle cx="172" cy="156" r="26" fill="#FFFFFF" fill-opacity="0.34"/>
+    <path d="M315 315L356 356" stroke="#8A99A8" stroke-width="23" stroke-linecap="round"/>
+    <rect x="340" y="334" width="54" height="118" rx="24" transform="rotate(-45 340 334)" fill="url(#metal)" stroke="#94A5B6" stroke-width="4"/>
+  </g>
+</svg>

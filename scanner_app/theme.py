@@ -63,8 +63,12 @@ def inject_app_theme() -> None:
         }
 
         .block-container {
-            padding-top: 0.35rem;
+            padding-top: 0;
             padding-bottom: 2rem;
+        }
+
+        [data-testid="stHeader"] {
+            min-height: 0;
         }
 
         div[data-testid="stMetric"] {
