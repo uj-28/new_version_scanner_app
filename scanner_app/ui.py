@@ -61,6 +61,8 @@ def get_visible_result_columns(config: ScanConfig, result_frame: pd.DataFrame) -
     columns = ["Symbol", "Close"]
     if "EMA" in config.selected_indicators and "EMA" in result_frame.columns:
         columns.append("EMA")
+        if "Latest Candle Date" in result_frame.columns:
+            columns.append("Latest Candle Date")
         if "Last Cross Date" in result_frame.columns:
             columns.append("Last Cross Date")
         if "Days Since Cross" in result_frame.columns:
@@ -123,8 +125,11 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
     columns_json = json.dumps(columns)
     rows_json = json.dumps(rows)
 
+    table_height = 730
+    table_scroll_height = 620
+
     table_html = f"""
-    <div style="width: 100%; padding-bottom: 28px; box-sizing: border-box;">
+    <div style="width: 100%; padding-bottom: 6px; box-sizing: border-box;">
         <div id="table-count" style="
             margin: 0 0 10px 2px;
             color: #58738f;
@@ -132,13 +137,14 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
             font-family: Arial, sans-serif;
             font-weight: 600;
         "></div>
-        <div style="width: 100%; overflow-x: auto;">
+        <div style="width: 100%; max-height: {table_scroll_height}px; overflow: auto; border: 1px solid #000; box-sizing: border-box;">
             <table id="scanner-table" style="width: 100%; min-width: 980px; border-collapse: collapse; border-spacing: 0; table-layout: auto; margin: 0;">
                 <thead id="scanner-head"></thead>
                 <tbody id="scanner-body"></tbody>
             </table>
+            <div style="height: 8px; background: #dbe8f4; border-top: 1px solid #000;"></div>
         </div>
-        <div style="height: 28px;"></div>
+        <div style="height: 6px;"></div>
     </div>
     <script>
     const columns = {columns_json};
@@ -181,10 +187,10 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
                         border: 1px solid #000;
                         background: #dbe8f4;
                         color: #000;
-                        padding: 8px 10px;
+                        padding: 5px 10px;
                         text-align: center;
                         vertical-align: middle;
-                        font-size: 16px;
+                        font-size: 15px;
                         font-weight: 600;
                         font-family: Arial, sans-serif;
                         ${{
@@ -207,13 +213,20 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
             <tr>
                 ${{columns.map((column) => `
                     <th style="
+                        position: sticky;
+                        top: 0;
+                        z-index: 3;
                         background: #a9c4e2;
                         color: #000;
-                        border: 1px solid #000;
-                        padding: 6px 8px;
+                        border-top: 1px solid #000;
+                        border-right: 1px solid #000;
+                        border-bottom: 2px solid #000;
+                        border-left: 1px solid #000;
+                        box-shadow: inset 0 1px 0 #000, inset 0 -1px 0 #000;
+                        padding: 4px 8px;
                         text-align: center;
                         vertical-align: middle;
-                        font-size: 18px;
+                        font-size: 17px;
                         font-weight: 700;
                         font-family: Arial, sans-serif;
                         ${{
@@ -234,14 +247,15 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
                                 display: inline-flex;
                                 align-items: center;
                                 justify-content: center;
-                                gap: 6px;
+                                gap: 4px;
                                 width: 100%;
                                 flex-wrap: wrap;
+                                line-height: 1.05;
                                 text-align: center;
                             "
                         >
                             <span>${{column}}</span>
-                            <span style="font-size: 14px; color: #2e567e;">${{sortIcon(column)}}</span>
+                            <span style="font-size: 12px; color: #2e567e;">${{sortIcon(column)}}</span>
                         </button>
                     </th>
                 `).join("")}}
@@ -265,9 +279,7 @@ def render_result_table(result_frame: pd.DataFrame) -> None:
     applyState();
     </script>
     """
-    row_count = max(len(result_frame), 1)
-    table_height = min(max(260 + row_count * 56, 360), 1200)
-    components.html(table_html, height=table_height, scrolling=True)
+    components.html(table_html, height=table_height, scrolling=False)
 
 
 def warm_nifty_750() -> None:
@@ -275,7 +287,7 @@ def warm_nifty_750() -> None:
         return
 
     default_config = ScanConfig(
-        selected_universes=["NIFTY 750"],
+        selected_universes=["Nifty Total Market"],
         custom_symbols=[],
         timeframe="Daily",
         date_mode="History period",
@@ -306,11 +318,11 @@ def warm_nifty_750() -> None:
             recently_warmed = False
 
     if not recently_warmed:
-        symbols = expand_universes(["NIFTY 750"])
+        symbols = expand_universes(["Nifty Total Market"])
         thread = threading.Thread(
             target=prefetch_price_history,
             args=(symbols, default_config),
-            kwargs={"force_refresh": False, "show_progress": False, "status_label": "NIFTY 750 background prewarm"},
+            kwargs={"force_refresh": False, "show_progress": False, "status_label": "Nifty Total Market background prewarm"},
             daemon=True,
         )
         thread.start()
@@ -322,7 +334,7 @@ def render_sidebar() -> ScanConfig:
     with st.sidebar:
         metrics_placeholder = st.container()
         st.header("Scanner Settings")
-        selected_universes = st.multiselect("Select universes", options=list(UNIVERSE_SOURCES.keys()), default=["NIFTY 750"])
+        selected_universes = st.multiselect("Select universes", options=list(UNIVERSE_SOURCES.keys()), default=["Nifty Total Market"])
         timeframe = st.selectbox("Timeframe", options=["Daily", "Weekly", "Monthly"], index=0)
         today = datetime.now().date()
         use_custom_date_range = st.checkbox("Use custom date range", value=False)
@@ -382,14 +394,14 @@ def render_sidebar() -> ScanConfig:
         cross_filter = st.text_input(
             "Days since cross",
             value="",
-            placeholder="Leave blank for all, enter 0 for fresh crossing",
+            placeholder="Leave blank for all, enter 1 for latest-candle cross",
         )
         cross_direction = st.selectbox(
             "Cross direction",
             options=["All", "Upward", "Downward"],
             index=0,
         )
-        st.caption("Enter `0` for fresh crossing, or any other number for exact days since cross.")
+        st.caption("`1` means the latest available candle is the crossover candle. `2` means the cross happened on the previous candle.")
 
         st.subheader("Data Range")
         st.caption(f"Scan window: `{start_date.isoformat()}` to `{end_date.isoformat()}`")
@@ -424,6 +436,45 @@ def render_main_page() -> None:
         <div style="padding-top: 0; margin-top: -0.7rem; margin-bottom: 0.28rem; text-align: center;">
             <h1 style="margin: 0; color: #20344f;">Stock Scanner</h1>
         </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        """
+        <style>
+        .scan-status-compact {
+            margin: 0.2rem 0 0.45rem 0;
+            padding: 0.55rem 0.85rem;
+            border: 1px solid #b7cee6;
+            border-radius: 0.75rem;
+            background: #d9e8f8;
+            color: #274766;
+            font-size: 0.94rem;
+            font-weight: 500;
+            line-height: 1.25;
+        }
+        .qualified-counter {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.55rem;
+            margin: 0 0 0.2rem 0;
+            padding: 0.45rem 0.8rem;
+            border: 1px solid #9cbce0;
+            border-radius: 0.85rem;
+            background: #f5f9fe;
+        }
+        .qualified-counter-label {
+            color: #1d3956;
+            font-size: 0.82rem;
+            font-weight: 700;
+            letter-spacing: 0.01em;
+        }
+        .qualified-counter-value {
+            color: #204d7a;
+            font-size: 0.95rem;
+            font-weight: 800;
+        }
+        </style>
         """,
         unsafe_allow_html=True,
     )
@@ -491,7 +542,7 @@ def render_main_page() -> None:
             st.write("Use `History period` for the normal quick scan flow, or enable `Use custom date range` when you want specific dates.")
             st.write("Add custom stocks by uploading CSV, Excel, or PDF files containing symbols.")
             st.write("Use EMA and RSI filters with flexible `None` mode when you want to show values without filtering by that indicator.")
-            st.write("Track crossover details using `Last Cross Date`, `Days Since Cross`, and `Fresh Cross` remarks.")
+            st.write("Track crossover details using `Latest Candle Date`, `Last Cross Date`, `Days Since Cross`, and the cross status remark.")
             st.write("Filter crosses using the `Days since cross` input and the separate `Cross direction` selector for upward or downward results.")
             st.write("Use local cache, saved scan results, refresh mode, and Excel export with notes for faster repeat workflows.")
             st.write(f"Current cache status: `{status_text}` | scope: `{scope_text}` | progress: `{completed}/{total}` | updated: `{updated_at}`")
@@ -516,7 +567,10 @@ def render_main_page() -> None:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             use_container_width=True,
         )
-    st.info(st.session_state["scan_status"])
+    st.markdown(
+        f'<div class="scan-status-compact">{html.escape(str(st.session_state["scan_status"]))}</div>',
+        unsafe_allow_html=True,
+    )
 
     if cache_results_top and not result_frame.empty:
         cache_scan_results(config, result_frame)

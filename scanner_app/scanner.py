@@ -87,7 +87,7 @@ def get_last_ema_cross_info(enriched: pd.DataFrame) -> tuple[str, int | None, bo
 
     last_cross_index = cross_positions[-1]
     last_cross_position = valid.index.get_loc(last_cross_index)
-    days_since_cross = len(valid) - last_cross_position - 1
+    days_since_cross = len(valid) - last_cross_position
     current_relation = bool(relation.iloc[last_cross_position])
 
     cross_label = (
@@ -96,6 +96,18 @@ def get_last_ema_cross_info(enriched: pd.DataFrame) -> tuple[str, int | None, bo
         else str(last_cross_index)
     )
     return cross_label, int(days_since_cross), current_relation
+
+
+def get_cross_status_label(days_since_cross: int | None, is_upward_cross: bool | None) -> str:
+    if days_since_cross is None or is_upward_cross is None:
+        return ""
+
+    direction = "Upward" if is_upward_cross else "Downward"
+    if days_since_cross == 1:
+        return f"{direction} Cross On Latest Candle"
+    if days_since_cross == 2:
+        return f"{direction} Cross On Previous Candle"
+    return ""
 
 
 def apply_scan_window(frame: pd.DataFrame, config: ScanConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -145,24 +157,19 @@ def scan_symbol(symbol: str, config: ScanConfig) -> dict[str, Any] | None:
 
     valid_upto_latest = valid_rows[valid_rows.index <= latest.name].copy()
     last_cross_date, days_since_cross, is_upward_cross = get_last_ema_cross_info(valid_upto_latest)
-    crossing_label = "Fresh Upward Crossing" if is_upward_cross else "Fresh Downward Crossing"
-    prior_day_label = "New Upward Cross" if is_upward_cross else "New Downward Cross"
-    if days_since_cross == 0:
-        fresh_cross_value = crossing_label
-    elif days_since_cross == 1:
-        fresh_cross_value = prior_day_label
-    else:
-        fresh_cross_value = ""
+    fresh_cross_value = get_cross_status_label(days_since_cross, is_upward_cross)
 
     latest_position = valid_upto_latest.index.get_loc(latest.name)
     previous_close = valid_upto_latest["Close"].iloc[latest_position - 1] if latest_position > 0 else latest["Close"]
     change_pct = ((latest["Close"] - previous_close) / previous_close) * 100 if previous_close else 0.0
+    latest_candle_date = latest.name.strftime("%Y-%m-%d") if hasattr(latest.name, "strftime") else str(latest.name)
     return {
         "Symbol": symbol,
         "Close": round(float(latest["Close"]), 2),
         "Change %": round(float(change_pct), 2),
         "EMA": round(float(latest["EMA"]), 2),
         "RSI": round(float(latest["RSI"]), 2),
+        "Latest Candle Date": latest_candle_date,
         "Last Cross Date": last_cross_date,
         "Days Since Cross": days_since_cross,
         "Fresh Cross": fresh_cross_value,

@@ -43,7 +43,7 @@ UNIVERSE_SOURCES = {
         ],
         "min_count": 400,
     },
-    "NIFTY 750": {
+    "Nifty Total Market": {
         "source": "csv",
         "urls": [
             "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv",
@@ -102,7 +102,7 @@ DEFAULT_SYMBOL_FALLBACKS = {
     "NIFTY 50": ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "ICICIBANK.NS"],
     "NIFTY 100": ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "SBIN.NS"],
     "NIFTY 500": ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "SBIN.NS"],
-    "NIFTY 750": ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "SBIN.NS"],
+    "Nifty Total Market": ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "SBIN.NS"],
     "BANKNIFTY": ["HDFCBANK.NS", "ICICIBANK.NS", "KOTAKBANK.NS", "SBIN.NS", "AXISBANK.NS"],
     "MID": ["BSE.NS", "POLYCAB.NS", "MUTHOOTFIN.NS", "INDHOTEL.NS", "MPHASIS.NS"],
     "SMALL": ["CDSL.NS", "IEX.NS", "BLS.NS", "IDFCFIRSTB.NS", "FSL.NS"],

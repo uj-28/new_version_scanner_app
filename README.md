@@ -3,13 +3,13 @@
 =======
 # Multi-Universe Streamlit Scanner
 
-This Streamlit app scans multiple Indian stock universes such as `NIFTY 50`, `NIFTY 100`, `NIFTY 500`, `NIFTY 750`, `BANKNIFTY`, `SENSEX`, `MID`, `SMALL`, `JUNIOR`, and `IT`.
+This Streamlit app scans multiple Indian stock universes such as `NIFTY 50`, `NIFTY 100`, `NIFTY 500`, `Nifty Total Market`, `BANKNIFTY`, `SENSEX`, `MID`, `SMALL`, `JUNIOR`, and `IT`.
 
 ## Features
 
 - Multi-universe selection
 - Indicator filters for `EMA`, `RSI`, and `SUPERTREND`
-- Startup prewarm for `NIFTY 750`
+- Startup prewarm for `Nifty Total Market`
 - Saved cache to speed up repeat scans
 - CSV export
 
