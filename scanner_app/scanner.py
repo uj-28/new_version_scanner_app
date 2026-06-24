@@ -107,7 +107,7 @@ def get_cross_status_label(days_since_cross: int | None, is_upward_cross: bool |
         return f"{direction} Cross On Latest Candle"
     if days_since_cross == 2:
         return f"{direction} Cross On Previous Candle"
-    return ""
+    return direction
 
 
 def apply_scan_window(frame: pd.DataFrame, config: ScanConfig) -> tuple[pd.DataFrame, pd.DataFrame]:

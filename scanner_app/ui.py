@@ -91,11 +91,17 @@ def apply_cross_filter(result_frame: pd.DataFrame, cross_filter: str, cross_dire
                 pass
 
     direction_value = str(cross_direction).strip()
-    if direction_value and direction_value != "All" and "Fresh Cross" in working.columns:
-        if direction_value == "Upward":
-            working = working[working["Fresh Cross"].astype(str).str.contains("Upward", case=False, na=False)]
-        elif direction_value == "Downward":
-            working = working[working["Fresh Cross"].astype(str).str.contains("Downward", case=False, na=False)]
+    if direction_value and direction_value != "All":
+        if direction_value == "Upward" and "Fresh Cross" in working.columns:
+            working = working[working["Fresh Cross"].astype(str).str.contains("Upward Cross On", case=False, na=False)]
+        elif direction_value == "Downward" and "Fresh Cross" in working.columns:
+            working = working[working["Fresh Cross"].astype(str).str.contains("Downward Cross On", case=False, na=False)]
+        elif direction_value == "All Upward Cross" and "Close" in working.columns and "EMA" in working.columns:
+            has_cross = working["Days Since Cross"].notna() if "Days Since Cross" in working.columns else pd.Series(True, index=working.index)
+            working = working[has_cross & (working["Close"].astype(float) > working["EMA"].astype(float))]
+        elif direction_value == "All Downward Cross" and "Close" in working.columns and "EMA" in working.columns:
+            has_cross = working["Days Since Cross"].notna() if "Days Since Cross" in working.columns else pd.Series(True, index=working.index)
+            working = working[has_cross & (working["Close"].astype(float) <= working["EMA"].astype(float))]
 
     return working
 
@@ -398,7 +404,7 @@ def render_sidebar() -> ScanConfig:
         )
         cross_direction = st.selectbox(
             "Cross direction",
-            options=["All", "Upward", "Downward"],
+            options=["All", "Upward", "Downward", "All Upward Cross", "All Downward Cross"],
             index=0,
         )
         st.caption("`1` means the latest available candle is the crossover candle. `2` means the cross happened on the previous candle.")

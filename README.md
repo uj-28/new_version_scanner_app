@@ -18,5 +18,6 @@ This Streamlit app scans multiple Indian stock universes such as `NIFTY 50`, `NI
 ```powershell
 pip install -r requirements.txt
 streamlit run app.py
+python -m streamlit run app.py
 ```
 >>>>>>> 52e8936 (Initial Streamlit scanner app)
